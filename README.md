@@ -1,4 +1,4 @@
-# Undroid
+# <img src="web/favicon.svg" alt="" width="36" height="36" align="absmiddle"> Undroid
 
 Android 13, in the tab. [LineageOS 20](https://lineageos.org/) runs on a Linux kernel compiled to WebAssembly, with its own display. Nothing is streamed from a server.
 
