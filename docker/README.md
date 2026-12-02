@@ -341,13 +341,7 @@ pivot_root left at /mnt/.oldroot is busy, so it retried for 20 s while init
 waited on `vdc checkpoint markBootAttempt`. The old root now goes under
 /debug_ramdisk, which init detaches itself (launcher 65 s -> 42 s in Node).
 
-A boot reads about 700 MB from the disks (the page's `blk=` stat): free
-locally, but over the network the main cost of a hosted page on a first
-visit. The SDK's HTTP disks keep no read cache of their own, but on the
-hosted page the service worker (sw.js, see Hosting below) keeps every piece
-it read in the Cache API, so a return visit downloads only what it has not
-read before. Pieces of an image's older versions are deleted when the page
-loads that image's manifest.
+A boot reads about 700 MB from the disks (the page's `blk=` stat).
 
 ## Installing APKs (2026-12-01)
 
@@ -382,62 +376,3 @@ Tested in headless Chrome over the DevTools protocol (fresh profile): OPFS
 disk created from the template in about 1 s, Android's window at 30 s;
 the same profile's second boot reused the saved disk (boot number 2, no
 template download); IndexedDB fallback; a second tab refused.
-
-## Hosting: undroid on Cloudflare (2026-12-01)
-
-Live at https://undroid.dev (Cloudflare Workers static
-assets, the successor of Pages; free plan: unlimited static requests, files
-of at most 25 MiB, 20,000 per version).
-
-```sh
-node scripts/build-site.mjs      # .build/site: the page, SDK, wland, kernel, scripts, template, images as pieces
-npx wrangler deploy              # wrangler.jsonc: name "undroid", assets .build/site; uploads changed files only
-```
-
-The disk images (system, vendor, Alpine) are 1 MiB pieces under
-img/NAME/VERSION/ with a manifest img/NAME.json (all-zero pieces are not
-stored); the page's service worker (sw.js) answers the SDK's Range reads
-from them, downloads 8 pieces ahead after a miss, and keeps every piece in
-the Cache API. Cloudflare's static assets ignore Range requests, so the
-images can only be read this way. `_headers` sets cross-origin isolation.
-
-Measured from here (headless Chrome, software GL): a first visit ready in
-88 s (about 1 GB of pieces fetched); a return visit in 35 s with no
-downloads. The guest's network is the relay in the next section.
-
-## Internet on the site: a Wisp relay in the Worker (2026-12-01)
-
-`cloudflare/worker.js` is the `undroid` Worker: the static files are served
-before it runs (assets binding), and /wisp/ is a Wisp v1 relay that opens
-Android's TCP connections with Workers' connect(). The page uses it when it
-is hosted (`wss://<site>/wisp/`; `net=0` turns it off). DNS needs nothing
-from the relay (the SDK sends host names). UDP is refused (Workers have no
-UDP sockets).
-
-Abuse limits: WebSockets only from `ALLOWED_ORIGINS` (wrangler.jsonc vars;
-add a custom domain there), no mail ports (25, 465, 587, 2525), no
-private/loopback/link-local/CGNAT/multicast addresses, a 512 MiB cap per
-session, at most 24 streams per session (6 sockets open at once per
-Worker request on the free plan; more wait).
-
-Workers' binary WebSocket messages can arrive as Blobs: the relay reads
-them through an ordered queue.
-
-Measured live: Android validates its network (DNS, HTTP 204). Workers
-cannot open TCP connections to Cloudflare's own address ranges, so sites
-behind Cloudflare (example.com, cloudflare.com, discord.com, ...) are
-unreachable from Android on the site; others (Wikipedia, GitHub, Google)
-work.
-
-## undroid.dev (2026-12-01)
-
-The site's address is https://undroid.dev, a zone in the same Cloudflare
-account: wrangler.jsonc attaches undroid.dev and www.undroid.dev to the
-Worker as custom domains (Cloudflare makes the DNS records and
-certificates). The Worker sends visits to the page on any other host (www,
-the workers.dev hostname) to `CANONICAL_ORIGIN` with a 301, running
-first only for `/` and `/index.html` (`run_worker_first`), so static files
-stay free. `ALLOWED_ORIGINS` (the relay) lists undroid.dev; build-site.mjs
-uses it for canonical, Open Graph and sitemap URLs (`SITE_ORIGIN`
-overrides). A .dev domain is HTTPS-only (HSTS preload), which the site
-needs anyway (OPFS, service worker, cross-origin isolation).
