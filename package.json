@@ -1,0 +1,25 @@
+{
+  "name": "undroid",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android 13 in the browser, on a Linux kernel compiled to WebAssembly",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "fetch-alpine": "node scripts/fetch-alpine.mjs",
+    "build": "node scripts/build-site.mjs",
+    "preview": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "unkernel": "0.3.0-261130-3ef745b",
+    "wland": "0.1.0-261125-0023837"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

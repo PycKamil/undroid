@@ -1,0 +1,48 @@
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 5b361d5..a9312a7 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -46,6 +46,13 @@ const invalid_tag = std.math.maxInt(u64);
+ /// Write-TLB tag flag: the page holds decoded code, so stores must take the
+ /// slow path (which invalidates the affected blocks). Never matches a vpn.
+ const code_flag: u64 = 1 << 63;
++/// Top-byte-ignore: arm64 Linux runs EL0 with TCR_EL1.TBI0, so bits 63..56
++/// of a data address are not translated (heap pointer tagging, HWASan).
++/// translate() walks the untagged address but fills the TLB under the
++/// tagged page number, so each tag gets its own entry and the fast paths
++/// (and the JIT's inline lookups) are unchanged; flushes match any tag.
++const tbi_mask: u64 = (1 << 56) - 1;
++const tbi_vpn_mask: u64 = tbi_mask >> page_shift;
+ 
+ /// Data TLB entry: host address = va +% add.
+ const Tlb = extern struct { tag: u64, add: u64 };
+@@ -328,8 +335,9 @@ pub const Cpu = extern struct {
+         while (true) : (vpn += 1) {
+             const i: usize = @intCast(vpn & (tlb_n - 1));
+             const d: usize = @intCast(vpn & (dtlb_n - 1));
+-            if (self.priv.tlb_r[d].tag == vpn) self.priv.tlb_r[d].tag = invalid_tag;
+-            if (self.priv.tlb_w[d].tag & ~code_flag == vpn) self.priv.tlb_w[d].tag = invalid_tag;
++            // Any tag of the page (the same slot: the index bits are below the tag).
++            if (self.priv.tlb_r[d].tag & tbi_vpn_mask == vpn) self.priv.tlb_r[d].tag = invalid_tag;
++            if (self.priv.tlb_w[d].tag & ~code_flag & tbi_vpn_mask == vpn) self.priv.tlb_w[d].tag = invalid_tag;
+             for (self.priv.tlb_x[2 * i ..][0..2]) |*x| {
+                 if (x.tag == vpn) {
+                     x.tag = invalid_tag;
+@@ -439,12 +447,14 @@ pub const Cpu = extern struct {
+             .exec => count(self, "walks_x", 1),
+         }
+         // User addresses are the whole 48 bits the four levels index (as
+-        // arm64's TTBR0 with 48-bit VAs): no sign-extended upper half.
+-        if (va >> 48 != 0) return self.fault(va, access);
++        // arm64's TTBR0 with 48-bit VAs): no sign-extended upper half. Data
++        // accesses ignore the top byte (tbi_mask).
++        const wa = if (access == .exec) va else va & tbi_mask;
++        if (wa >> 48 != 0) return self.fault(va, access);
+         var table = self.pgd;
+         var level: u6 = 3;
+         const pte: u64 = while (true) : (level -= 1) {
+-            const idx = (va >> (page_shift + 9 * @as(u6, level))) & 511;
++            const idx = (wa >> (page_shift + 9 * @as(u6, level))) & 511;
+             const e = hostLoad(u64, self.phys_base +% table +% idx * 8);
+             if (e & pte_v == 0) return self.fault(va, access);
+             if (e & (pte_r | pte_w | pte_x) != 0) {

@@ -1,0 +1,60 @@
+From fa9ebbfba4e60a7f35a3ceff748f1d39ca14b021 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Tue, 1 Dec 2026 10:33:15 +0000
+Subject: [PATCH] drm/virtio: scan out XBGR8888 and ABGR8888
+
+Android renders its client target (surfaceflinger's composition) in
+RGBA byte order, DRM's ABGR8888, and virtio-gpu refused anything but
+XRGB8888/ARGB8888 for a framebuffer (-ENOENT). The device has these
+formats too (R8G8B8X8_UNORM, R8G8B8A8_UNORM): accept them, so a 3D
+(virgl) resource Android rendered can be shown as it is; the host
+presents a 3D scanout from its texture whatever the format.
+---
+ drivers/gpu/drm/virtio/virtgpu_display.c | 4 +++-
+ drivers/gpu/drm/virtio/virtgpu_plane.c   | 8 ++++++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/virtio/virtgpu_display.c b/drivers/gpu/drm/virtio/virtgpu_display.c
+index a1a875a0c..4f832f5e2 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_display.c
++++ b/drivers/gpu/drm/virtio/virtgpu_display.c
+@@ -326,7 +326,9 @@ virtio_gpu_user_framebuffer_create(struct drm_device *dev,
+ 	int ret;
+ 
+ 	if (mode_cmd->pixel_format != DRM_FORMAT_HOST_XRGB8888 &&
+-	    mode_cmd->pixel_format != DRM_FORMAT_HOST_ARGB8888)
++	    mode_cmd->pixel_format != DRM_FORMAT_HOST_ARGB8888 &&
++	    mode_cmd->pixel_format != DRM_FORMAT_XBGR8888 &&
++	    mode_cmd->pixel_format != DRM_FORMAT_ABGR8888)
+ 		return ERR_PTR(-ENOENT);
+ 
+ 	/* lookup object associated with res handle */
+diff --git a/drivers/gpu/drm/virtio/virtgpu_plane.c b/drivers/gpu/drm/virtio/virtgpu_plane.c
+index aba94469f..eb975e59f 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_plane.c
++++ b/drivers/gpu/drm/virtio/virtgpu_plane.c
+@@ -37,6 +37,8 @@
+ 
+ static const uint32_t virtio_gpu_formats[] = {
+ 	DRM_FORMAT_HOST_XRGB8888,
++	DRM_FORMAT_XBGR8888,
++	DRM_FORMAT_ABGR8888,
+ };
+ 
+ static const uint32_t virtio_gpu_cursor_formats[] = {
+@@ -60,6 +62,12 @@ uint32_t virtio_gpu_translate_format(uint32_t drm_fourcc)
+ 	case DRM_FORMAT_BGRA8888:
+ 		format = VIRTIO_GPU_FORMAT_A8R8G8B8_UNORM;
+ 		break;
++	case DRM_FORMAT_XBGR8888:
++		format = VIRTIO_GPU_FORMAT_R8G8B8X8_UNORM;
++		break;
++	case DRM_FORMAT_ABGR8888:
++		format = VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM;
++		break;
+ 	default:
+ 		/*
+ 		 * This should not happen, we handle everything listed
+-- 
+2.43.0
+

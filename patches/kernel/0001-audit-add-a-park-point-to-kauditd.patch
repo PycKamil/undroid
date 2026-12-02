@@ -1,0 +1,48 @@
+From fa2400c6b9fe3ebaf30f384d69cffb3995e36e76 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Mon, 30 Nov 2026 13:54:07 +0000
+Subject: [PATCH] audit: add a park point to kauditd
+
+kauditd (CONFIG_AUDIT, which SELinux needs) had no park point, so every
+park cycle, and with it every snapshot, ended with EBUSY naming it. Park
+at the top of its loop, where it holds no lock and no netns or socket
+reference, and end its wait when a park is pending.
+---
+ kernel/audit.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/audit.c b/kernel/audit.c
+index 9412af914..5e447e486 100644
+--- a/kernel/audit.c
++++ b/kernel/audit.c
+@@ -63,6 +63,7 @@
+ #include <net/ipv6.h>
+ #include <linux/sctp.h>
+ #include <linux/overflow.h>
++#include <linux/kw_park.h>
+ 
+ #include "audit.h"
+ 
+@@ -892,6 +893,9 @@ static int kauditd_thread(void *dummy)
+ 
+ 	set_freezable();
+ 	while (!kthread_should_stop()) {
++		/* no locks, no netns or socket reference held here */
++		kw_park_point(kauditd_thread, dummy);
++
+ 		/* NOTE: see the lock comments in auditd_send_unicast_skb() */
+ 		rcu_read_lock();
+ 		ac = rcu_dereference(auditd_conn);
+@@ -951,7 +955,8 @@ static int kauditd_thread(void *dummy)
+ 		 *       do the multicast send and rotate records from the
+ 		 *       main queue to the retry/hold queues */
+ 		wait_event_freezable(kauditd_wait,
+-				(skb_queue_len_lockless(&audit_queue) ? 1 : 0));
++				skb_queue_len_lockless(&audit_queue) ||
++				kw_park_pending());
+ 	}
+ 
+ 	return 0;
+-- 
+2.43.0
+

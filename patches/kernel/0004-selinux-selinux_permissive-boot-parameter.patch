@@ -1,0 +1,56 @@
+From d98089416dad72df189dff672936ec432c5471c8 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Mon, 30 Nov 2026 21:28:11 +0000
+Subject: [PATCH] selinux: selinux_permissive boot parameter
+
+Keeps SELinux permissive whatever is written to /sys/fs/selinux/enforce:
+the write succeeds and changes nothing, so the kernel and the userspace
+AVCs (which read the enforce file) agree. For bringing up a system whose
+init insists on enforcing (an Android user build) before everything it
+runs is labelled.
+---
+ security/selinux/selinuxfs.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index c7d914769..e54a0b421 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -129,6 +129,22 @@ static ssize_t sel_read_enforce(struct file *filp, char __user *buf,
+ }
+ 
+ #ifdef CONFIG_SECURITY_SELINUX_DEVELOP
++/*
++ * selinux_permissive on the command line keeps SELinux permissive whatever is
++ * written to /sys/fs/selinux/enforce: the write succeeds and changes nothing,
++ * so the kernel and the userspace AVCs (which read the enforce file) agree.
++ * For bringing up a system whose init insists on enforcing (an Android user
++ * build) without labels for everything yet.
++ */
++static bool selinux_permissive_locked __ro_after_init;
++
++static int __init selinux_permissive_setup(char *str)
++{
++	selinux_permissive_locked = true;
++	return 1;
++}
++__setup("selinux_permissive", selinux_permissive_setup);
++
+ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 				 size_t count, loff_t *ppos)
+ 
+@@ -154,6 +170,11 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
+ 		goto out;
+ 
+ 	new_value = !!scan_value;
++	if (selinux_permissive_locked && new_value) {
++		pr_info_once("SELinux: staying permissive (selinux_permissive)\n");
++		length = count;
++		goto out;
++	}
+ 
+ 	old_value = enforcing_enabled();
+ 	if (new_value != old_value) {
+-- 
+2.43.0
+

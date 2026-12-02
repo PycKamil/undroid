@@ -1,0 +1,63 @@
+From 675d92bdfe6051d43f97c216bb87d91d38b86986 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Tue, 1 Dec 2026 11:07:36 +0000
+Subject: [PATCH] uts: osrelease writable in UTS namespaces (UTS_NS_OSRELEASE)
+
+/proc/sys/kernel/osrelease becomes writable by CAP_SYS_ADMIN in a UTS
+namespace other than the initial one, as hostname is. Android's VINTF
+check (Build.isBuildConsistent) requires one of the kernel releases its
+compatibility matrix lists; Android's init runs in its own namespaces, so
+it can be shown one without changing what the rest of the system sees.
+---
+ kernel/utsname_sysctl.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/kernel/utsname_sysctl.c b/kernel/utsname_sysctl.c
+index 6c1522201..2c42524a8 100644
+--- a/kernel/utsname_sysctl.c
++++ b/kernel/utsname_sysctl.c
+@@ -12,6 +12,7 @@
+ #include <linux/sysctl.h>
+ #include <linux/wait.h>
+ #include <linux/rwsem.h>
++#include <linux/capability.h>
+ 
+ #ifdef CONFIG_SYSCTL
+ 
+@@ -67,6 +68,19 @@ static int proc_do_uts_string(const struct ctl_table *table, int write,
+ 
+ 	return r;
+ }
++
++#ifdef CONFIG_UTS_NS_OSRELEASE
++/* osrelease: writable, but only in a UTS namespace other than the initial one */
++static int proc_do_uts_osrelease(const struct ctl_table *table, int write,
++		  void *buffer, size_t *lenp, loff_t *ppos)
++{
++	struct uts_namespace *ns = current->nsproxy->uts_ns;
++
++	if (write && (ns == &init_uts_ns || !ns_capable(ns->user_ns, CAP_SYS_ADMIN)))
++		return -EPERM;
++	return proc_do_uts_string(table, write, buffer, lenp, ppos);
++}
++#endif
+ #else
+ #define proc_do_uts_string NULL
+ #endif
+@@ -94,8 +108,13 @@ static const struct ctl_table uts_kern_table[] = {
+ 		.procname	= "osrelease",
+ 		.data		= init_uts_ns.name.release,
+ 		.maxlen		= sizeof(init_uts_ns.name.release),
++#ifdef CONFIG_UTS_NS_OSRELEASE
++		.mode		= 0644,
++		.proc_handler	= proc_do_uts_osrelease,
++#else
+ 		.mode		= 0444,
+ 		.proc_handler	= proc_do_uts_string,
++#endif
+ 	},
+ 	{
+ 		.procname	= "version",
+-- 
+2.43.0
+

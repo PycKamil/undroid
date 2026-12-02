@@ -1,0 +1,160 @@
+From 2a8bcd85ef6a4188edd669d18dc341826554ea58 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Tue, 1 Dec 2026 11:07:36 +0000
+Subject: [PATCH] proc: /proc/config.gz written by userspace
+ (PROC_CONFIG_GZ_WRITABLE)
+
+The file starts empty and root writes what it holds. Android's VINTF
+check reads the kernel's options there and wants the ones its matrix
+lists, several of which this kernel cannot have (ashmem, Android's USB
+gadget functions, the arm64 hardening options, modules); the bring-up
+writes a config that has them. IKCONFIG_PROC, this kernel's own config,
+excludes it. Both options are on in kw_android.config.
+---
+ arch/wasm/configs/kw_android.config |  7 +++
+ init/Kconfig                        | 20 ++++++++
+ kernel/Makefile                     |  1 +
+ kernel/config_override.c            | 73 +++++++++++++++++++++++++++++
+ 4 files changed, 101 insertions(+)
+ create mode 100644 kernel/config_override.c
+
+diff --git a/arch/wasm/configs/kw_android.config b/arch/wasm/configs/kw_android.config
+index b6536ab69..fe135f047 100644
+--- a/arch/wasm/configs/kw_android.config
++++ b/arch/wasm/configs/kw_android.config
+@@ -99,3 +99,10 @@ CONFIG_NET_SCH_INGRESS=y
+ CONFIG_NET_CLS_BPF=y
+ CONFIG_NET_CLS_ACT=y
+ CONFIG_NET_ACT_BPF=y
++
++# Android's VINTF check ("There's an internal problem with your device"):
++# a kernel release it accepts, shown only in Android's UTS namespace, and a
++# /proc/config.gz with the options it requires, written at boot
++# (android-init.sh); neither is this kernel's own
++CONFIG_UTS_NS_OSRELEASE=y
++CONFIG_PROC_CONFIG_GZ_WRITABLE=y
+diff --git a/init/Kconfig b/init/Kconfig
+index dd317cfca..cd57f52c0 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -782,6 +782,26 @@ config CPU_ISOLATION
+ 
+ source "kernel/rcu/Kconfig"
+ 
++config PROC_CONFIG_GZ_WRITABLE
++	bool "/proc/config.gz written by userspace"
++	depends on PROC_FS && !IKCONFIG_PROC
++	help
++	  /proc/config.gz starts empty, and root writes what it holds (a
++	  write at offset 0 replaces it). For a userspace that checks the
++	  kernel's options in that file (Android's VINTF) on a kernel whose
++	  own configuration it does not accept. Not this kernel's config:
++	  IKCONFIG_PROC is that.
++
++config UTS_NS_OSRELEASE
++	bool "Writable osrelease in UTS namespaces"
++	depends on UTS_NS && SYSCTL
++	help
++	  /proc/sys/kernel/osrelease (uname -r) becomes writable by
++	  CAP_SYS_ADMIN in a UTS namespace other than the initial one, as
++	  hostname is, so a userspace that requires a kernel release (Android's
++	  VINTF) can be shown one without changing what the rest of the system
++	  sees.
++
+ config IKCONFIG
+ 	tristate "Kernel .config support"
+ 	help
+diff --git a/kernel/Makefile b/kernel/Makefile
+index 1e1a31673..e9cf61050 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -92,6 +92,7 @@ obj-$(CONFIG_UTS_NS) += utsname.o
+ obj-$(CONFIG_USER_NS) += user_namespace.o
+ obj-$(CONFIG_PID_NS) += pid_namespace.o
+ obj-$(CONFIG_IKCONFIG) += configs.o
++obj-$(CONFIG_PROC_CONFIG_GZ_WRITABLE) += config_override.o
+ obj-$(CONFIG_IKHEADERS) += kheaders.o
+ obj-$(CONFIG_SMP) += stop_machine.o
+ obj-$(CONFIG_AUDIT) += audit.o auditfilter.o
+diff --git a/kernel/config_override.c b/kernel/config_override.c
+new file mode 100644
+index 000000000..4de9007d8
+--- /dev/null
++++ b/kernel/config_override.c
+@@ -0,0 +1,73 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * /proc/config.gz written by userspace (PROC_CONFIG_GZ_WRITABLE).
++ *
++ * Android's VINTF check (Build.isBuildConsistent) reads /proc/config.gz and
++ * wants the kernel options its compatibility matrix lists. With this option
++ * the file starts empty and root (CAP_SYS_ADMIN) supplies its contents: a
++ * write at offset 0 replaces them, later writes append. What it says is
++ * whatever was written, not this kernel's configuration (IKCONFIG_PROC
++ * gives that).
++ */
++#include <linux/capability.h>
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/mutex.h>
++#include <linux/proc_fs.h>
++#include <linux/uaccess.h>
++#include <linux/vmalloc.h>
++
++#define CONFIG_GZ_MAX (1 << 20)
++
++static DEFINE_MUTEX(config_gz_lock);
++static char *config_gz;
++static size_t config_gz_len;
++
++static ssize_t config_gz_read(struct file *file, char __user *buf, size_t len, loff_t *ppos)
++{
++	ssize_t r;
++
++	mutex_lock(&config_gz_lock);
++	r = simple_read_from_buffer(buf, len, ppos, config_gz, config_gz_len);
++	mutex_unlock(&config_gz_lock);
++	return r;
++}
++
++static ssize_t config_gz_write(struct file *file, const char __user *buf, size_t len, loff_t *ppos)
++{
++	loff_t pos = *ppos;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (pos < 0 || pos > CONFIG_GZ_MAX || len > CONFIG_GZ_MAX - pos)
++		return -EFBIG;
++	mutex_lock(&config_gz_lock);
++	if (!config_gz) {
++		config_gz = vmalloc(CONFIG_GZ_MAX);
++		if (!config_gz) {
++			mutex_unlock(&config_gz_lock);
++			return -ENOMEM;
++		}
++	}
++	if (copy_from_user(config_gz + pos, buf, len)) {
++		mutex_unlock(&config_gz_lock);
++		return -EFAULT;
++	}
++	/* a write at 0 starts the contents over */
++	config_gz_len = pos == 0 ? len : max_t(size_t, config_gz_len, pos + len);
++	mutex_unlock(&config_gz_lock);
++	*ppos = pos + len;
++	return len;
++}
++
++static const struct proc_ops config_gz_ops = {
++	.proc_read	= config_gz_read,
++	.proc_write	= config_gz_write,
++	.proc_lseek	= default_llseek,
++};
++
++static int __init config_gz_init(void)
++{
++	return proc_create("config.gz", 0644, NULL, &config_gz_ops) ? 0 : -ENOMEM;
++}
++device_initcall(config_gz_init);
+-- 
+2.43.0
+

@@ -1,0 +1,149 @@
+From 13317bdb615d1b07dc945769f781484f5882d5fb Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Mon, 30 Nov 2026 20:07:05 +0000
+Subject: [PATCH] wasm: tagged user pointers (top-byte-ignore)
+
+kwemu now ignores the top byte of user data addresses, as arm64 with
+TCR_EL1.TBI0 does, and bionic tags its heap pointers there (Android 11
+and later), so every Android binary passed tagged pointers to the kernel
+and faulted. Untag user pointers as arm64 does: untagged_addr(), an
+access_ok() that accepts tags, the uaccess walk, and user data faults
+(fetches stay untranslated, like kwemu). PR_{SET,GET}_TAGGED_ADDR_CTRL
+keep the flag as arm64 without MTE; exec clears it.
+---
+ arch/wasm/include/asm/processor.h   |  6 ++++++
+ arch/wasm/include/asm/thread_info.h |  3 +++
+ arch/wasm/include/asm/uaccess.h     | 16 ++++++++++++++++
+ arch/wasm/kernel/process.c          | 23 +++++++++++++++++++++++
+ arch/wasm/mm/fault.c                | 10 +++++++++-
+ 5 files changed, 57 insertions(+), 1 deletion(-)
+
+diff --git a/arch/wasm/include/asm/processor.h b/arch/wasm/include/asm/processor.h
+index 7898bac74..3ab8f410c 100644
+--- a/arch/wasm/include/asm/processor.h
++++ b/arch/wasm/include/asm/processor.h
+@@ -82,6 +82,12 @@ __visible unsigned long wasm_memory_grow(unsigned long delta_pages);
+ 
+ void start_thread(struct pt_regs *regs, unsigned long pc, unsigned long sp);
+ 
++/* PR_{SET,GET}_TAGGED_ADDR_CTRL, as arm64 without MTE (process.c) */
++long set_tagged_addr_ctrl(struct task_struct *task, unsigned long arg);
++long get_tagged_addr_ctrl(struct task_struct *task);
++#define SET_TAGGED_ADDR_CTRL(arg)	set_tagged_addr_ctrl(current, arg)
++#define GET_TAGGED_ADDR_CTRL()		get_tagged_addr_ctrl(current)
++
+ static inline unsigned long __get_wchan(struct task_struct *p)
+ {
+ 	return 0;
+diff --git a/arch/wasm/include/asm/thread_info.h b/arch/wasm/include/asm/thread_info.h
+index 3dddf979d..aaddf4f53 100644
+--- a/arch/wasm/include/asm/thread_info.h
++++ b/arch/wasm/include/asm/thread_info.h
+@@ -44,5 +44,8 @@ struct thread_info {
+ /* ptrace single-step: kw_run() one instruction at a time (traps.c) */
+ #define TIF_SINGLESTEP		18
+ #define _TIF_SINGLESTEP		(1 << TIF_SINGLESTEP)
++/* PR_SET_TAGGED_ADDR_CTRL's PR_TAGGED_ADDR_ENABLE (arm64's TIF_TAGGED_ADDR) */
++#define TIF_TAGGED_ADDR		19
++#define _TIF_TAGGED_ADDR	(1 << TIF_TAGGED_ADDR)
+ 
+ #endif /* _ASM_WASM_THREAD_INFO_H */
+diff --git a/arch/wasm/include/asm/uaccess.h b/arch/wasm/include/asm/uaccess.h
+index b6bbff5f7..6788642e4 100644
+--- a/arch/wasm/include/asm/uaccess.h
++++ b/arch/wasm/include/asm/uaccess.h
+@@ -41,6 +41,22 @@ do {									\
+ 		goto err_label;						\
+ } while (0)
+ 
++/*
++ * Top-byte-ignore: kwemu, like arm64 with TCR_EL1.TBI0, does not translate
++ * bits 63..56 of a user data address, and bionic tags its heap pointers
++ * there. User pointers are untagged as on arm64 (user addresses are below
++ * 1 << 48, so the tag bits are simply cleared); access_ok() accepts tagged
++ * pointers whatever PR_SET_TAGGED_ADDR_CTRL says.
++ */
++#define untagged_addr(addr) \
++	((__force __typeof__(addr))((__force u64)(addr) & ~(0xffULL << 56)))
++
++#define __access_ok(ptr, size) ({					\
++	unsigned long __kw_a = (__force unsigned long)untagged_addr(ptr);	\
++	unsigned long __kw_s = (size);					\
++	__kw_s <= TASK_SIZE_MAX && __kw_a <= TASK_SIZE_MAX - __kw_s;	\
++})
++
+ #include <asm-generic/uaccess.h>
+ 
+ #endif /* _ASM_WASM_UACCESS_H */
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index 98b3ef59d..137ded00a 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -23,6 +23,7 @@
+ #include <linux/slab.h>
+ #include <asm/entry.h>
+ #include <asm/kw_emu.h>
++#include <linux/prctl.h>
+ #include <asm/kwcpu.h>
+ #include <asm/park.h>
+ #include <asm/wasm.h>
+@@ -411,6 +412,28 @@ asmlinkage void __ret_from_fork(struct task_struct *prev)
+ 
+ void flush_thread(void)
+ {
++	/* exec starts with the tagged address ABI off, as on arm64 */
++	clear_thread_flag(TIF_TAGGED_ADDR);
++}
++
++/*
++ * The tagged address ABI. kwemu always ignores the top byte (TBI) and the
++ * uaccess paths always untag, so the flag only answers GET; there is no MTE.
++ */
++long set_tagged_addr_ctrl(struct task_struct *task, unsigned long arg)
++{
++	if (arg & ~PR_TAGGED_ADDR_ENABLE)
++		return -EINVAL;
++	if (arg & PR_TAGGED_ADDR_ENABLE)
++		set_tsk_thread_flag(task, TIF_TAGGED_ADDR);
++	else
++		clear_tsk_thread_flag(task, TIF_TAGGED_ADDR);
++	return 0;
++}
++
++long get_tagged_addr_ctrl(struct task_struct *task)
++{
++	return test_tsk_thread_flag(task, TIF_TAGGED_ADDR) ? PR_TAGGED_ADDR_ENABLE : 0;
+ }
+ 
+ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
+diff --git a/arch/wasm/mm/fault.c b/arch/wasm/mm/fault.c
+index 50f9d5498..640be30a6 100644
+--- a/arch/wasm/mm/fault.c
++++ b/arch/wasm/mm/fault.c
+@@ -177,6 +177,14 @@ void do_user_page_fault(struct pt_regs *regs, unsigned long addr,
+ 	vm_fault_t fault;
+ 	int code;
+ 
++	/*
++	 * kwemu ignores the top byte of data addresses (TBI) but reports the
++	 * tagged address; fetches are not untagged, so neither are their faults
++	 * (the retried fetch would fault again).
++	 */
++	if (access != KW_ACCESS_EXEC)
++		addr = untagged_addr(addr);
++
+ 	if (addr < TASK_SIZE && kw_fixup_ad(mm, addr, access))
+ 		return;
+ 
+@@ -218,7 +226,7 @@ void do_user_page_fault(struct pt_regs *regs, unsigned long addr,
+  */
+ void *kw_user_addr(const void __user *uaddr, size_t len, bool write)
+ {
+-	unsigned long addr = (unsigned long)uaddr;
++	unsigned long addr = (unsigned long)untagged_addr(uaddr);
+ 	struct mm_struct *mm = current->mm;
+ 	int rounds = 0, code;
+ 
+-- 
+2.43.0
+

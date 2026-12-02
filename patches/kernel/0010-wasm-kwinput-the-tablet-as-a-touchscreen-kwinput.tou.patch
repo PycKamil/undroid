@@ -1,0 +1,75 @@
+From ccf6ae450c58558a661c1c53449004b048097add Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Tue, 1 Dec 2026 11:17:13 +0000
+Subject: [PATCH] wasm: kwinput: the tablet as a touchscreen (kwinput.touch=1)
+
+The tablet is modelled on QEMU's usb-tablet for desktops: absolute axes
+with mouse buttons, no BTN_TOUCH, no INPUT_PROP_DIRECT. Android's
+EventHub takes a single-touch device only with BTN_TOUCH, and a direct one
+as a touchscreen. kwinput.touch=1 makes the tablet that: BTN_TOUCH and
+INPUT_PROP_DIRECT instead of the buttons, its left button reported as
+BTN_TOUCH (the host's pointer or finger down).
+---
+ drivers/input/kwinput.c | 32 ++++++++++++++++++++++++++------
+ 1 file changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/input/kwinput.c b/drivers/input/kwinput.c
+index 39d2d9ca4..e17b92cd5 100644
+--- a/drivers/input/kwinput.c
++++ b/drivers/input/kwinput.c
+@@ -73,6 +73,14 @@ static struct input_dev *kwinput_dev[KWINPUT_NDEV];
+ static struct kwinput_event kwinput_buf[KWINPUT_BATCH];
+ static u32 kwinput_open_mask;
+ 
++/*
++ * kwinput.touch=1: the tablet is a touchscreen (Android): BTN_TOUCH and
++ * INPUT_PROP_DIRECT instead of mouse buttons, the left button as BTN_TOUCH.
++ */
++static bool touch;
++module_param(touch, bool, 0444);
++MODULE_PARM_DESC(touch, "the tablet as a touchscreen (BTN_TOUCH, INPUT_PROP_DIRECT)");
++
+ static irqreturn_t kwinput_irq(int irq, void *dev_id)
+ {
+ 	long n, i;
+@@ -82,9 +90,16 @@ static irqreturn_t kwinput_irq(int irq, void *dev_id)
+ 		for (i = 0; i < n; i++) {
+ 			const struct kwinput_event *e = &kwinput_buf[i];
+ 
+-			if (e->dev < KWINPUT_NDEV)
+-				input_event(kwinput_dev[e->dev], e->type,
+-					    e->code, e->value);
++			unsigned int code = e->code;
++
++			if (e->dev >= KWINPUT_NDEV)
++				continue;
++			if (touch && e->dev == KWINPUT_TABLET && e->type == EV_KEY) {
++				if (code != BTN_LEFT)
++					continue;	/* a touchscreen has one "button" */
++				code = BTN_TOUCH;
++			}
++			input_event(kwinput_dev[e->dev], e->type, code, e->value);
+ 		}
+ 	} while (n == KWINPUT_BATCH);
+ 	return IRQ_HANDLED;
+@@ -191,9 +206,14 @@ static int __init kwinput_init(void)
+ 	input_set_abs_params(tablet, ABS_X, 0, KWINPUT_ABS_MAX, 0, 0);
+ 	input_set_abs_params(tablet, ABS_Y, 0, KWINPUT_ABS_MAX, 0, 0);
+ 	input_set_capability(tablet, EV_REL, REL_WHEEL);
+-	input_set_capability(tablet, EV_KEY, BTN_LEFT);
+-	input_set_capability(tablet, EV_KEY, BTN_RIGHT);
+-	input_set_capability(tablet, EV_KEY, BTN_MIDDLE);
++	if (touch) {
++		input_set_capability(tablet, EV_KEY, BTN_TOUCH);
++		__set_bit(INPUT_PROP_DIRECT, tablet->propbit);
++	} else {
++		input_set_capability(tablet, EV_KEY, BTN_LEFT);
++		input_set_capability(tablet, EV_KEY, BTN_RIGHT);
++		input_set_capability(tablet, EV_KEY, BTN_MIDDLE);
++	}
+ 
+ 	kwinput_dev[KWINPUT_KEYBOARD] = kbd;
+ 	kwinput_dev[KWINPUT_MOUSE] = mouse;
+-- 
+2.43.0
+

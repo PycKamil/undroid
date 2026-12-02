@@ -1,0 +1,49 @@
+From 18b5323bfd09878aa737d1cf70d34e0cc803f198 Mon Sep 17 00:00:00 2001
+From: Undroid <undroid@localhost>
+Date: Mon, 30 Nov 2026 20:07:05 +0000
+Subject: [PATCH] wasm: compat mmap entropy and efficient unaligned access
+
+Android init on arm64 sets /proc/sys/vm/mmap_rnd_compat_bits and fails
+the boot without it; there are no compat tasks, so the setting is only
+that file. wasm loads and stores need no alignment, so select
+HAVE_EFFICIENT_UNALIGNED_ACCESS as arm64 does: the BPF verifier then
+allows the unaligned packet reads of the Android tethering programs,
+which bpfloader must load.
+---
+ arch/wasm/Kconfig | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/arch/wasm/Kconfig b/arch/wasm/Kconfig
+index ec1eda88f..124d607bc 100644
+--- a/arch/wasm/Kconfig
++++ b/arch/wasm/Kconfig
+@@ -42,6 +42,11 @@ config WASM
+ 	select HAVE_PAGE_SIZE_4KB
+ 	select VMALLOC_FLAT
+ 	select HAVE_ARCH_MMAP_RND_BITS
++	select HAVE_ARCH_MMAP_RND_COMPAT_BITS
++	# wasm loads and stores need no alignment (arm64 has it too); the BPF
++	# verifier then allows unaligned packet access (Android's tethering
++	# programs read IPv6 headers at offset 2)
++	select HAVE_EFFICIENT_UNALIGNED_ACCESS
+ 	select LOCK_MM_AND_FIND_VMA
+ 	select GENERIC_SMP_IDLE_THREAD if SMP
+ 	select ARCH_USE_QUEUED_RWLOCKS if SMP
+@@ -112,6 +117,14 @@ config ARCH_MMAP_RND_BITS_MIN
+ config ARCH_MMAP_RND_BITS_MAX
+ 	default 24
+ 
++# There are no compat (AArch32) tasks: the setting only exists for
++# /proc/sys/vm/mmap_rnd_compat_bits, which Android's init sets on arm64.
++config ARCH_MMAP_RND_COMPAT_BITS_MIN
++	default 8
++
++config ARCH_MMAP_RND_COMPAT_BITS_MAX
++	default 16
++
+ config PGTABLE_LEVELS
+ 	int
+ 	default 4
+-- 
+2.43.0
+

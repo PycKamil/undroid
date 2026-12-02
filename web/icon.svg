@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Full-bleed square. iOS applies the home-screen squircle; do not round this. -->
+  <rect width="1024" height="1024" fill="#0a0c10"/>
+  <rect x="272" y="112" width="480" height="800" rx="104" fill="#4fd1c5"/>
+  <rect x="318" y="172" width="388" height="608" rx="36" fill="#0a0c10"/>
+  <circle cx="512" cy="852" r="28" fill="#0a0c10"/>
+</svg>

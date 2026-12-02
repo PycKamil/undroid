@@ -1,0 +1,45 @@
+diff --git a/kernel/build.sh b/kernel/build.sh
+index 5871809..191c2ce 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -125,6 +125,10 @@ kout="${KOUT:-$build/kernel}"
+ base_out="$(realpath -m "${KW_BASE_OUT:-$build/initramfs}")"
+ distro_out="$(realpath -m "${KW_DISTRO_OUT:-$build/distro}")"
+ kout_smp="${KOUT_SMP:-$build/kernel-smp}"
++# The Android kernel: kw_defconfig + kw_android.config (binder, BPF, SELinux,
++# cgroups, netfilter, IPv6), UP, not in the bundle (boot it with --kernel).
++kout_android="${KOUT_ANDROID:-$build/kernel-android}"
++kout_android_smp="${KOUT_ANDROID_SMP:-$build/kernel-android-smp}"
+ toolchain="$vendor/toolchain/bin"
+ 
+ need_clang() {
+@@ -332,11 +336,19 @@ build_kernel() {
+ 	if [ "$variant" = smp ]; then
+ 		out="$kout_smp"
+ 		frags+=(kw_smp.config)
++	elif [ "$variant" = android ]; then
++		out="$kout_android"
++		frags+=(kw_android.config)
++	elif [ "$variant" = android-smp ]; then
++		out="$kout_android_smp"
++		frags+=(kw_smp.config kw_android.config)
+ 	fi
+ 	[ -x "$toolchain/wasm-ld" ] || build_toolchain
+ 	prepare_kernel_tree
+ 	kernel_stamps
+-	kwemu="$(kwemu_obj "$variant")" || exit 1
++	local kwemu_variant=$variant
++	case $variant in android) kwemu_variant=up ;; android-smp) kwemu_variant=smp ;; esac
++	kwemu="$(kwemu_obj "$kwemu_variant")" || exit 1
+ 	local make_cmd=(make -C "$ksrc" O="$out" ARCH=wasm
+ 		LLVM="$root/kernel/tools/fake-llvm/" REAL_LLVM="$toolchain/"
+ 		CROSS_COMPILE=wasm64-unknown-unknown- HOSTCC=gcc KWEMU="$kwemu")
+@@ -541,6 +553,8 @@ toolchain) build_toolchain ;;
+ binaryen) fetch_binaryen ;;
+ kernel) build_kernel up; refresh_bundle ;;
+ smp) build_kernel smp; refresh_bundle ;;
++android) build_kernel android ;;
++android-smp) build_kernel android-smp ;;
+ lower)
+ 	lower_kernel "$kout"
+ 	if [ -f "$kout_smp/vmlinux" ]; then lower_kernel "$kout_smp"; fi

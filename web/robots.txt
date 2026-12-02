@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /img/
+Disallow: /sdk/
+Disallow: /scripts/
+Disallow: /wland/
+
+Sitemap: {{ORIGIN}}/sitemap.xml
