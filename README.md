@@ -27,7 +27,7 @@ Booting Android also needs the kernel and the system images. Those are built, an
 | `kernel.wasm`, `base.cpio` | `run/` |
 | `system.img`, `vendor.img` | `run/` |
 | `data-preboot-10.kwsparse.gz` | `run/` |
-| `alpine-b7f5c84d35dbcb99.erofs` | `distros/` |
+| `alpine.erofs` | `distros/` |
 
 How to build the kernel and the Waydroid images is [docker/README.md](docker/README.md). The kernel patches are `patches/kernel/` and `patches/unkernel/`. When the images exist, copy them into `run/` and start the server again.
 

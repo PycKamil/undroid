@@ -518,7 +518,30 @@ async function dataDisk() {
  * images are whole files (a local `npm run dev`) they are read directly.
  */
 /** Alpine, the userland that starts Android's init. The site serves it as pieces. */
-const DISTRO = "/distros/alpine-b7f5c84d35dbcb99.erofs";
+const DISTRO = "/distros/alpine.erofs";
+
+/**
+ * A local server reads whole files from run/ and distros/. The hosted site
+ * stores the disks as pieces instead, so this list is only for `npm run dev`.
+ * Returns the paths that are not there, as the README names them.
+ */
+async function missingLocalFiles() {
+	const files = [
+		["./kernel.wasm", "run/kernel.wasm"],
+		["./base.cpio", "run/base.cpio"],
+		["./system.img", "run/system.img"],
+		["./vendor.img", "run/vendor.img"],
+		[DATA.template, `run/${DATA.template.replace(/^\.\//, "")}`],
+		[DISTRO, `distros/${DISTRO.slice(DISTRO.lastIndexOf("/") + 1)}`],
+	];
+	const missing = [];
+	for (const [url, where] of files) {
+		const ok = await fetch(url, { method: "HEAD" }).then((r) => r.ok).catch(() => false);
+		if (!ok) missing.push(where);
+	}
+	return missing;
+}
+
 async function imageUrls() {
 	const hosted = await fetch("./img/system.json", { cache: "no-cache" }).then((r) => r.ok).catch(() => false);
 	if (!hosted) return { system: "./system.img", vendor: "./vendor.img", distro: DISTRO, hosted: false };
@@ -596,12 +619,21 @@ async function main() {
 	const useWayland = q.get("wayland") !== "0";
 	log(`isolated=${crossOriginIsolated} cpus=${cpus} mem=${mem}MiB net=${guestNet() === "1" ? "on" : "off"} wayland=${useWayland}`);
 	const abs = (p) => new URL(p, location.href).href;
+	const img = await imageUrls();
+	if (!img.hosted) {
+		const missing = await missingLocalFiles();
+		if (missing.length) {
+			log(`missing ${missing.join(", ")}`);
+			ui.error("Images are not built",
+				`These files are not in this checkout: ${missing.join(", ")}. Alpine is npm run fetch-alpine. The kernel and the Android images are built, as docker/README.md describes, and copied into run/. Then reload.`);
+			return;
+		}
+	}
 	if (!(await lockData())) {
 		log("already running in another tab");
 		ui.error("Already open in another tab", "Android is running in another tab or window of this site. Close it, then reload this page.");
 		return;
 	}
-	const img = await imageUrls();
 	// eth0: the SDK's user-mode network (DHCP 10.0.2.15, DNS). Its TCP goes
 	// through the site's Wisp relay (cloudflare/worker.js at /wisp/). A local
 	// server has no relay, so the guest stays offline there.

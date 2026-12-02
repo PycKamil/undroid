@@ -364,7 +364,7 @@ blocks); later visits find the saved disk (`dataDiskInfo`) and skip the
 download. data.img is no longer served.
 
 ```sh
-node scripts/make-data-template.mjs data-preboot.img run/data-preboot-1.kwsparse.gz
+node scripts/make-data-template.mjs data-preboot.img run/data-preboot-10.kwsparse.gz
 ```
 
 A new template needs a new `DATA.version` (and file name) in android.js:

@@ -175,6 +175,14 @@ const server = createServer((req, res) => {
 	send(req, res, file);
 });
 
+server.on("error", (err) => {
+	if (err.code === "EADDRINUSE") {
+		console.error(`127.0.0.1:${port} is already in use. Stop that server, or run with UNDROID_PORT set to a free port.`);
+		process.exit(1);
+	}
+	throw err;
+});
+
 server.listen(port, "127.0.0.1", () => {
 	const url = `http://127.0.0.1:${port}/`;
 	console.log(url);
