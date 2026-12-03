@@ -141,6 +141,8 @@ exit 0
 EOF
 	mount --bind /tmp/undroid-fix-launcher.sh $A/system/bin/undroid-fix-launcher.sh 2>/dev/null || true
 fi
+# Video and audio playback (codecs, audio output)
+A=$A /mnt/host/android-media.sh
 # The 32-bit strip removed programs init still names (mediaserver, drmserver,
 # the Waydroid composer and camera HALs). init restarts a missing program for
 # the whole boot. APEX bins live under /apex, empty until init mounts it, so
