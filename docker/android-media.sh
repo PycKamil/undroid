@@ -20,3 +20,24 @@ if [ -f $P ] && ! grep -q '^# undroid media' $P; then
 	mount --bind /tmp/vendor-media.prop $P
 	echo "media: Codec2 decoders on, gralloc BLOB pool"
 fi
+
+# media.resource_manager: mediaserver is gone with the 32-bit strip, and
+# Codec2 codecs need that service. resource-manager-stub/ is a small Java
+# service that registers it; init starts it once the boot is done. The init
+# service goes in the launcher rc android-init.sh overlays (a new rc file
+# cannot be added to the read-only system).
+if [ -f /mnt/host/android-media-rm.dex.gz ] && [ -f $U ] && ! grep -q 'service undroid-media-rm' /tmp/undroid-launcher.rc; then
+	mkdir -p $A/data/local/tmp
+	zcat /mnt/host/android-media-rm.dex.gz > $A/data/local/tmp/undroid-media-rm.dex
+	cat >> /tmp/undroid-launcher.rc <<'RC'
+
+service undroid-media-rm /system/bin/app_process64 /system/bin ResourceManagerStub
+    user root
+    setenv CLASSPATH /data/local/tmp/undroid-media-rm.dex
+    disabled
+
+on property:sys.boot_completed=1
+    start undroid-media-rm
+RC
+	echo "media: media.resource_manager stub"
+fi

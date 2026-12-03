@@ -87,8 +87,8 @@ addEventListener("error", (e) => log(`error: ${e.message}`));
 addEventListener("unhandledrejection", (e) => log(`error: ${e.reason?.stack || e.reason}`));
 
 const SCRIPTS = ["android-chroot.sh", "android-init.sh", "android-boot.sh", "android-hwc.sh", "android-gfx.sh", "android-vintf.sh", "android-crash.sh",
-	"android-net.sh", "android-timeline.sh", "android-install.sh", "android-webview.sh", "android-media.sh", "android-kernel-config.gz",
-	"install-webview.apk.gz"];
+	"android-net.sh", "android-timeline.sh", "android-install.sh", "android-webview.sh", "android-media.sh", "android-media-rm.dex.gz",
+	"android-kernel-config.gz", "install-webview.apk.gz"];
 // kwinput.touch=1: the tablet is a touchscreen (BTN_TOUCH, INPUT_PROP_DIRECT)
 const CMDLINE = "console=hvc0 rdinit=/init kw.user=root printk.devkmsg=on log_buf_len=16M " +
 	"selinux_permissive androidboot.hardware=waydroid kwinput.touch=1";
