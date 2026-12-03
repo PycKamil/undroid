@@ -39,6 +39,12 @@ The patches:
 - `patches/unkernel/0001`: kwemu top-byte-ignore (bionic tags heap pointers;
   only the TLB-miss path changes, so untagged code runs as before).
 - `patches/unkernel/0002`: `kernel/build.sh android`.
+- `patches/unkernel/0003`: virtio-gpu fits a transfer box to its resource.
+  gralloc's BLOB buffers (video decoders' output) are a 4096-wide texture
+  transferred as one row of their size in bytes; the renderer rejects that
+  and fails every later transfer of the process (black video). A change to
+  the SDK (`js/core/gl-gpu.ts`), so it takes effect in a `unkernel` build
+  made from the patched source, not in the npm package's `dist`.
 - `patches/kernel/0001-0003` (both kernels): a park point for kauditd, the
   tagged-address ABI, `mmap_rnd_compat_bits` and efficient unaligned access.
 - `patches/kernel/0004`: the `selinux_permissive` boot parameter (writes to

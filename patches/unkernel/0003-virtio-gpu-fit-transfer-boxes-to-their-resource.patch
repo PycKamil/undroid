@@ -1,0 +1,92 @@
+diff --git a/js/core/gl-gpu.ts b/js/core/gl-gpu.ts
+index ba1cf18..51faf98 100644
+--- a/js/core/gl-gpu.ts
++++ b/js/core/gl-gpu.ts
+@@ -472,8 +472,47 @@ export class VirglGpuBackend implements GpuBackend {
+ 		return { row, rows: nby, layers: d, srcStride, srcLayer, offset, len: row * nby * d };
+ 	}
+ 
++	#fitWarned = false;
++
++	/**
++	 * Android's gralloc (minigbm) backs a BLOB buffer with a 2D texture as wide as
++	 * the renderer allows and transfers it as one row of the buffer's size
++	 * (width = its length, height = 1). vrend rejects a box outside the resource
++	 * and flags the whole context as failed, which fails every later transfer
++	 * of that process, frames included. The backing holds the texture's rows
++	 * one after the other, so one over-wide row is as many rows of the
++	 * resource's width; any other box that sticks out is cut to fit.
++	 * Returns null when nothing is left to transfer.
++	 */
++	#fitBox(res: Resource3d, cmd: Uint8Array, dv: DataView): { cmd: Uint8Array; dv: DataView } | null {
++		if (res.target === TARGET_BUFFER) return { cmd, dv };
++		const level = dv.getUint32(HDR + 36, true);
++		const rw = minify(res.width, level), rh = minify(res.height, level);
++		const x = dv.getUint32(HDR, true), y = dv.getUint32(HDR + 4, true);
++		const w = dv.getUint32(HDR + 12, true), h = dv.getUint32(HDR + 16, true);
++		let nw = Math.min(w, Math.max(0, rw - x)), nh = Math.min(h, Math.max(0, rh - y));
++		if (h === 1 && w > rw && x === 0 && y === 0) {
++			nw = rw;
++			nh = Math.min(Math.floor(w / rw), rh);
++		}
++		if (nw === w && nh === h) return { cmd, dv };
++		if (!this.#fitWarned) {
++			this.#fitWarned = true;
++			this.#log(`[virtio-gpu] transfer box ${x},${y} ${w}x${h} does not fit resource ${rw}x${rh} (format ${res.format}): ${nw}x${nh} (said once)`);
++		}
++		if (!nw || !nh) return null;
++		const fit = cmd.slice();
++		const o = new DataView(fit.buffer);
++		o.setUint32(HDR + 12, nw, true);
++		o.setUint32(HDR + 16, nh, true);
++		return { cmd: fit, dv: o };
++	}
++
+ 	#transferNow(cmd: Uint8Array, dv: DataView, res: Resource3d, ctx: GpuBackendContext, toHost: boolean, fenced: boolean): Uint8Array | Promise<Uint8Array> {
+ 		if (this.#failed) return resp(GPU_RESP.ERR_UNSPEC);
++		const fit = this.#fitBox(res, cmd, dv);
++		if (!fit) return resp(GPU_RESP.OK_NODATA);
++		({ cmd, dv } = fit);
+ 		const p = this.#packing(res, dv);
+ 		if (!p) {
+ 			this.#log(`[virtio-gpu] transfer of a resource in format ${res.format}: no layout for it`);
+diff --git a/test/gl-gpu.test.ts b/test/gl-gpu.test.ts
+index 10aa937..30005e3 100644
+--- a/test/gl-gpu.test.ts
++++ b/test/gl-gpu.test.ts
+@@ -328,3 +328,35 @@ test("video(): a frame drawn into a resource's texture with the context's state
+ 	assert.match(r.video(5, frame, 64, 48)!, /texSubImage2D: TypeError/);
+ 	assert.deepEqual(state, before);
+ });
++
++test("a transfer box outside its resource is fitted: one over-wide row is the resource's rows, anything else is cut", async () => {
++	const { link, sent } = fakeLink();
++	const formats = new Uint32Array(512);
++	formats[64] = 1 | (1 << 8) | (1 << 16); // 1x1 blocks, 1 byte: R8
++	link.init = Promise.resolve({ capsets: [], formats });
++	const b = new VirglGpuBackend(link);
++	await link.init;
++	b.command(cmd(GPU_CMD.CTX_CREATE, 1), ctx);
++	// a gralloc BLOB buffer: a 4096x512 R8 texture
++	b.command(cmd(GPU_CMD.RESOURCE_CREATE_3D, 0, [7, 2, 64, 2 | 8, 4096, 512, 1, 1, 0, 0, 0]), ctx);
++	const box = (x: number, y: number, w: number, h: number) => cmd(GPU_CMD.TRANSFER_TO_HOST_3D, 1, [x, y, 0, w, h, 1, 0, 0, 7]);
++	const sentBox = () => {
++		const r = sent[sent.length - 1]!;
++		const dv = new DataView(r.cmd.buffer, r.cmd.byteOffset);
++		return { w: dv.getUint32(36, true), h: dv.getUint32(40, true), len: r.data?.length };
++	};
++	// the size in bytes as a width, one row high
++	await b.command(box(0, 0, 4096 * 512, 1), ctx);
++	assert.deepEqual(sentBox(), { w: 4096, h: 512, len: 4096 * 512 });
++	await b.command(box(0, 0, 4096 * 3, 1), ctx);
++	assert.deepEqual(sentBox(), { w: 4096, h: 3, len: 4096 * 3 });
++	// a box that sticks out is cut
++	await b.command(box(4000, 500, 200, 40), ctx);
++	assert.deepEqual(sentBox(), { w: 96, h: 12, len: 96 * 12 });
++	// one inside is left alone; one with nothing inside is not sent
++	await b.command(box(10, 20, 30, 40), ctx);
++	assert.deepEqual(sentBox(), { w: 30, h: 40, len: 30 * 40 });
++	const n = sent.length;
++	assert.equal(new DataView((await b.command(box(5000, 0, 10, 10), ctx))!.buffer).getUint32(0, true), GPU_RESP.OK_NODATA);
++	assert.equal(sent.length, n);
++});
