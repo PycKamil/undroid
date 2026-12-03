@@ -41,3 +41,15 @@ on property:sys.boot_completed=1
 RC
 	echo "media: media.resource_manager stub"
 fi
+
+# Audio output. The image's primary audio HAL (audio.primary.default) is
+# AOSP's stub, which drops the PCM. audio-hal/ is one that writes it to the
+# sound card, /dev/snd/pcmC0D0p, which the page (web/android.js) plays
+# through Web Audio. Bind it over the stub; audioserver loads it at start.
+H=$A/vendor/lib64/hw/audio.primary.default.so
+if [ -f /mnt/host/android-audio-hal.so.gz ] && [ -f $H ]; then
+	zcat /mnt/host/android-audio-hal.so.gz > /tmp/undroid-audio.so
+	chmod 644 /tmp/undroid-audio.so
+	mount --bind /tmp/undroid-audio.so $H
+	echo "audio: HAL writing to /dev/snd/pcmC0D0p"
+fi

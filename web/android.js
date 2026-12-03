@@ -10,7 +10,7 @@
 // wait= (seconds android-init.sh waits, 1800), idle=1 (draw the page, do not
 // boot), net=0 (no relay; default on), wayland=0, autotap=, installapk=,
 // data=idb and nettest= (tests).
-import { createKernel, domCodeToLinux, BTN_LEFT, opfsAvailable, dataDiskInfo, encodeKwsparse } from "./sdk/web.mjs";
+import { createKernel, createAudioOut, domCodeToLinux, BTN_LEFT, opfsAvailable, dataDiskInfo, encodeKwsparse } from "./sdk/web.mjs";
 
 const q = new URLSearchParams(location.search);
 const t0 = performance.now();
@@ -88,7 +88,7 @@ addEventListener("unhandledrejection", (e) => log(`error: ${e.reason?.stack || e
 
 const SCRIPTS = ["android-chroot.sh", "android-init.sh", "android-boot.sh", "android-hwc.sh", "android-gfx.sh", "android-vintf.sh", "android-crash.sh",
 	"android-net.sh", "android-timeline.sh", "android-install.sh", "android-webview.sh", "android-media.sh", "android-media-rm.dex.gz",
-	"android-kernel-config.gz", "install-webview.apk.gz"];
+	"android-audio-hal.so.gz", "android-kernel-config.gz", "install-webview.apk.gz"];
 // kwinput.touch=1: the tablet is a touchscreen (BTN_TOUCH, INPUT_PROP_DIRECT)
 const CMDLINE = "console=hvc0 rdinit=/init kw.user=root printk.devkmsg=on log_buf_len=16M " +
 	"selinux_permissive androidboot.hardware=waydroid kwinput.touch=1";
@@ -645,6 +645,7 @@ async function main() {
 		: img.hosted && !local ? hostedWisp
 		: null;
 	ui.stage("Starting the Linux kernel…", 8);
+	const audio = createAudioOut({ log: (m) => log(m) });
 	const vm = await createKernel({
 		kernel: "./kernel.wasm",
 		initrd: "./base.cpio",
@@ -665,6 +666,9 @@ async function main() {
 		gpu: true,
 		shm: useWayland,
 		display: { width: 540, height: 960 },
+		// the guest's sound card, played through Web Audio: the browser starts
+		// it at the first click, tap or key press
+		sound: audio,
 		...(relay ? { net: { kind: "net", backend: { kind: "wisp", servers: relay } } } : {}),
 		log: (m) => log(`kernel: ${m}`),
 	});
@@ -679,7 +683,7 @@ async function main() {
 	wireInput(vm, box);
 	autotaps(vm);
 	// The app flushes the guest's disks on quit and when hidden (KW.sync()).
-	window.KW = { started: true, sync: (opts) => vm.sync(opts), stats: () => vm.stats(), wayland: () => ({ ...wl, activeWin: !!wl.activeWin }) };
+	window.KW = { started: true, sync: (opts) => vm.sync(opts), stats: () => vm.stats(), wayland: () => ({ ...wl, activeWin: !!wl.activeWin }), audio: () => audio.stats() };
 
 	// Format concise JIT and block I/O telemetry from vm.stats().
 	const fmtStats = () => {

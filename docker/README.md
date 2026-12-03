@@ -382,3 +382,27 @@ Tested in headless Chrome over the DevTools protocol (fresh profile): OPFS
 disk created from the template in about 1 s, Android's window at 30 s;
 the same profile's second boot reused the saved disk (boot number 2, no
 template download); IndexedDB fallback; a second tab refused.
+
+## Video and audio playback (2026-12-03)
+
+`android-media.sh` (run by `android-init.sh` before Android's init) makes
+apps that play media work:
+
+- **Decoders.** Codec2 is on (`debug.stagefright.ccodec=4`) and its buffers
+  come from gralloc BLOB buffers (`debug.stagefright.c2-poolmask=851968`):
+  the kernel has no ION or dma-buf heaps. They decode in software
+  (`c2.android.avc.decoder`, ...), so 1080p is slow on the emulated CPU.
+- **`media.resource_manager`.** mediaserver is gone with the 32-bit strip
+  and codecs register with it, so `resource-manager-stub/` is a small Java
+  service that answers every call with success. `build.sh` there makes
+  `android-media-rm.dex.gz`.
+- **Audio.** The page gives the kernel a sound card (`createAudioOut`,
+  Web Audio) and `audio-hal/` is an `audio.primary` HAL that writes
+  audioserver's output to `/dev/snd/pcmC0D0p`. `build.sh` there (clang and
+  lld) makes `android-audio-hal.so.gz`. The stub HAL in `vendor.img` is
+  bound over, so the image needs no rebuild. Browsers start audio at the
+  first click, tap or key press on the page.
+- Black video also needed `patches/unkernel/0003` (above).
+
+The two `.gz` files are built from their sources, like `hello.dex`; run the
+`build.sh` scripts after changing either.
